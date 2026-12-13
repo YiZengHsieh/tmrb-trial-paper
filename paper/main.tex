@@ -140,14 +140,15 @@ a shrinkage~\cite{ledoit2004} with $\gamma=0.05$. Because projection is linear, 
 \subsection{Synthesis}
 Given 1-DoF compressed covariances grouped by finger, a rest covariance $\hat{\bm\Sigma}_n$ (mean of windows whose force norm is below $0.05$) and a desired number of samples $N_s=\eta|\mathcal D_1|$ ($\eta=3$), each synthetic sample draws $k\sim\mathcal U\{2,\dots,k_{\max}\}$ distinct fingers, one window of each, and sets
 \begin{equation}
-\bm C^{s}=\Pi_{\epsilon}\Big(\sum_{j=1}^{k}\tilde{\bm C}_{i_j}-(k-1)\hat{\bm\Sigma}_n\Big),\qquad \bm f^{s}=\sum_{j}\bar{\bm f}_{i_j},
+\bm C^{s}=\Pi_{\epsilon}\Big(\sum_{j=1}^{k}\tilde{\bm C}_{i_j}-(k-1)\hat{\bm\Sigma}_n\Big),\qquad \bm f^{s}=\sum_{j}\bar{\bm f}_{i_j}-(k-1)\bar{\bm f}_n,
 \end{equation}
-where $\Pi_\epsilon$ floors the eigenvalues at $\epsilon$ times the largest one, keeping $\bm C^{s}$ in $\Spd_d$. The force label is the sum of the 1-DoF labels; residual forces of the non-instructed fingers in 1-DoF trials are kept, so crosstalk is modelled rather than ignored.
+where $\bar{\bm f}_n$ is the mean force of the same rest windows and $\Pi_\epsilon$ floors the eigenvalues at $\epsilon=10^{-4}$ times the largest one, keeping $\bm C^{s}$ in $\Spd_d$. The force label is the sum of the 1-DoF labels minus the duplicated rest force; residual forces of the non-instructed fingers in 1-DoF trials are kept, so crosstalk is modelled rather than ignored.
 
 \subsection{Tangent-space features}
 With the affine-invariant metric, the Karcher mean $\bm M$ of the training set (real and synthetic) solves $\sum_i\Log_{\bm M}(\bm C_i)=\bm 0$ and is computed by the fixed point
 \begin{equation}
 \bm M\leftarrow \bm M^{1/2}\exp\!\Big(\tfrac1N\sum_i\log(\bm M^{-1/2}\bm C_i\bm M^{-1/2})\Big)\bm M^{1/2}
+\label{eq:karcher}
 \end{equation}
 \cite{moakher2005,pennec2006}. Each matrix is mapped to
 \begin{equation}
@@ -194,7 +195,7 @@ which keeps both level and co-variation of the 12 muscles.
 \resizebox{0.92\textwidth}{!}{%
 \begin{tikzpicture}[node distance=4mm and 4mm, every node/.style={font=\footnotesize},
  blk/.style={draw,rounded corners,fill=blue!6,minimum height=8mm,align=center,text width=17mm},
- syn/.style={blk,fill=red!8}, arr/.style={-{Latex[length=2mm]},thick}]
+ syn/.style={blk,fill=red!8,text width=26mm}, arr/.style={-{Latex[length=2mm]},thick}]
 \node[blk] (in) {HD-sEMG\\$4{\times}8{\times}8$ grids};
 \node[blk,right=of in] (cov) {window\\covariance $\bm C$};
 \node[blk,right=of cov] (cmp) {compress\\$\bm P_d^\top\bm C\bm P_d$};
@@ -235,26 +236,39 @@ which keeps both level and co-variation of the 12 muscles.
 \label{fig:flow}
 \end{figure}
 
-\begin{algorithm}[!t]
-\caption{CARD calibration and inference}
+\begin{algorithm*}[!t]
+\caption{CARD exactly as implemented in the released code. Every line names the file and function that performs it (repository \url{https://github.com/YiZengHsieh/tmrb-trial-paper}). All CARD results reported in Section~\ref{sec:results} were produced by running this implementation (\texttt{scripts/run\_all.sh}); the ablations of Table~\ref{tab:abl} change only the flags listed in the first row. No step that the code does not perform is listed.}
 \label{alg:card}
+\footnotesize
 \begin{algorithmic}[1]
-\Require 1-DoF windows $\{(\bm C_i,\bar{\bm f}_i,g_i)\}_{i=1}^{N}$; $d,\gamma,\eta,k_{\max}$; $q,r,\Delta$
-\State $s\gets\frac1{NM'}\sum_i\tr\bm C_i$;\; $\bm C_i\gets\bm C_i/s$
-\State $\bm P_d\gets$ top-$d$ eigenvectors of $\frac1N\sum_i\bm C_i$;\; $\tilde{\bm C}_i\gets\mathrm{shrink}_\gamma(\bm P_d^\top\bm C_i\bm P_d)$
-\State $\hat{\bm\Sigma}_n\gets\mathrm{mean}\{\tilde{\bm C}_i:\|\bar{\bm f}_i\|<0.05\}$
-\For{$j=1$ to $\eta N$}
-  \State draw $k\in\{2,..,k_{\max}\}$, distinct fingers $g^{(1..k)}$, one window $i_l$ of each
-  \State $\bm C^s_j\gets\Pi_\epsilon(\sum_l\tilde{\bm C}_{i_l}-(k-1)\hat{\bm\Sigma}_n)$;\; $\bm f^s_j\gets\sum_l\bar{\bm f}_{i_l}$
+\Statex \textbf{Hyper-parameters as run:} $W{=}410$ samples (200~ms at 2048~Hz), hop $205$; $d{=}32$; $\gamma{=}0.05$; $\eta{=}3$; $k_{\max}{=}4$; rest threshold $0.05$; $\epsilon{=}10^{-4}$; Karcher subsample $\le2000$, tol $10^{-7}$, $\le50$ iterations; MLP $(256,128)$, ReLU, $\alpha{=}10^{-3}$, learning rate $10^{-3}$, $\le300$ epochs, early stopping, seed $0$; Kalman $\Delta{=}0.1$~s, $q{=}5$, $r{=}0.02$. Ablation flags: \texttt{synth=False}, \texttt{d=16/24}, \texttt{head="ridge"}, \texttt{kmax=2}. \hfill \texttt{scripts/run\_hyser.py: main}
+\Require Hyser session-1 records: HD-sEMG $\in\mathbb R^{T\times256}$ (2048~Hz), finger forces $\in\mathbb R^{T_f\times5}$ (100~Hz); 15 single-finger (1-DoF) trials for calibration, 30 multi-finger trials for testing
+\Ensure Decoded normalised forces $\hat{\bm f}_t\in\mathbb R^{5}$ for every test window; $R^2$ and NRMSE per subject
+\Statex \textit{A. Window statistics} \hfill \texttt{scripts/extract\_hyser.py: reduce\_record}
+\State Average every $2\times2$ electrode block of the four $8\times8$ grids $\Rightarrow\bm x_t\in\mathbb R^{64}$
+\State For each window: subtract its mean, $\bm C\gets\frac1W\bm X^\top\bm X\in\Spd_{64}$; $\bar{\bm f}\gets$ mean force over the window
+\Statex \textit{B. Force labels} \hfill \texttt{card/data.py: load\_hyser}
+\State Per trial subtract the median force of the first 18 windows; divide finger $k$ by the 95th percentile of $|f_k|$ in its own 1-DoF trials
+\Statex \textit{C. Calibration on 1-DoF windows $\{(\bm C_i,\bar{\bm f}_i,g_i)\}_{i=1}^N$ only} \hfill \texttt{card/decoders.py: CARD.fit}
+\State $s\gets\frac{1}{64N}\sum_i\tr\bm C_i$;\; $\bm C_i\gets\bm C_i/s$
+\State $\bm P_d\gets$ top-$d$ eigenvectors of $\frac1N\sum_i\bm C_i$;\; $\tilde{\bm C}_i\gets(1-\gamma)\bm P_d^\top\bm C_i\bm P_d+\gamma\frac{\tr(\bm P_d^\top\bm C_i\bm P_d)}{d}\bm I$ \hfill \texttt{CARD.\_compress, card/riemann.py: shrink}
+\State $(\hat{\bm\Sigma}_n,\bar{\bm f}_n)\gets$ mean of $(\tilde{\bm C}_i,\bar{\bm f}_i)$ over rest windows, $\|\bar{\bm f}_i\|<0.05$ (fallback: lowest-force 5\%, $\ge10$) \hfill \texttt{card/synth.py: rest\_statistics}
+\For{$j=1$ to $\eta N$} \hfill \texttt{card/synth.py: synthesize}
+  \State Draw $k\sim\mathcal U\{2,\dots,k_{\max}\}$, $k$ distinct fingers, and one random window $i_l$ of each finger
+  \State $\bm C^s_j\gets\sum_{l=1}^{k}\tilde{\bm C}_{i_l}-(k-1)\hat{\bm\Sigma}_n$;\quad $\bm f^s_j\gets\sum_{l=1}^{k}\bar{\bm f}_{i_l}-(k-1)\bar{\bm f}_n$
 \EndFor
-\State $\bm M\gets$ Karcher mean (fixed point) of a subsample of all matrices
-\State $\bm z\gets$ \eqref{eq:ts} for all matrices; fit scaler and MLP on $(\bm z,\bm f)$
-\State $\bm K\gets$ DARE gain$(q,r,\Delta)$
-\Statex \textbf{Inference} (each new window $\bm C_t$):
-\State $\bm y_t\gets\mathrm{MLP}(\bm z(\mathrm{shrink}_\gamma(\bm P_d^\top\bm C_t\bm P_d/s)))$
-\State $\hat{\bm\xi}_t\gets\bm A\hat{\bm\xi}_{t-1}+\bm K(\bm y_t-\bm H\bm A\hat{\bm\xi}_{t-1})$;\; output $\bm H\hat{\bm\xi}_t$
+\State Floor the eigenvalues of every $\bm C^s_j$ at $\epsilon\,\lambda_{\max}(\bm C^s_j)$ \hfill \texttt{card/riemann.py: floor\_eig}
+\State $\bm M\gets$ Karcher mean \eqref{eq:karcher} of $\le2000$ random matrices of $\{\tilde{\bm C}_i\}\cup\{\bm C^s_j\}$, log-Euclidean start \hfill \texttt{card/riemann.py: mean\_riemann}
+\State $\bm z\gets\vect_{\sqrt2}\log(\bm M^{-1/2}\bm C\bm M^{-1/2})\in\mathbb R^{528}$ for all real and synthetic matrices \hfill \texttt{card/riemann.py: tangent\_space}
+\State Standardise $\bm z$; fit the MLP on $(\bm z,\bm f)$ \hfill \texttt{sklearn StandardScaler; card/decoders.py: make\_mlp}
+\State $\bm K\gets$ steady-state Kalman gain from the DARE with $(\bm A,\bm H,q,r,\Delta)$ \hfill \texttt{card/kalman.py: steady\_state\_gain}
+\Statex \textit{D. Inference on each multi-finger test trial} \hfill \texttt{CARD.predict; card/kalman.py: filter\_by\_trial}
+\State $\bm y_t\gets\mathrm{MLP}\big(\mathrm{std}(\bm z(\mathrm{shrink}_\gamma(\bm P_d^\top(\bm C_t/s)\bm P_d)))\big)$ for every window $t$
+\State Per finger, reset at trial start with $\bm\xi=[y_0,0]^\top$; for each $t$: $\bm\xi\gets\bm A\bm\xi$, $\bm\xi\gets\bm\xi+\bm K(y_t-\bm H\bm\xi)$, $\hat f_t\gets\bm H\bm\xi$ \hfill \texttt{card/kalman.py: kalman\_filter}
+\Statex \textit{E. Evaluation} \hfill \texttt{scripts/run\_hyser.py: evaluate}
+\State $R^2$ and NRMSE per finger, averaged over the five fingers; saved to \texttt{results/hyser/subjectXX.json}, from which \texttt{scripts/make\_tables.py} and \texttt{scripts/make\_figures.py} build every table and figure
 \end{algorithmic}
-\end{algorithm}
+\end{algorithm*}
 
 \section{Experimental Setup}\label{sec:setup}
 \subsection{Datasets}
@@ -291,9 +305,9 @@ We re-implemented 20 methods; all receive the same windows and labels. Fifteen r
 Published accuracies on Hyser use other protocols and metrics, so we do not place them in the same table; every number in Table~\ref{tab:main} was measured by us.
 
 \subsection{Metrics and implementation}
-We report the coefficient of determination $R^2$ averaged over the five fingers and the NRMSE (RMSE divided by the 1st--99th percentile range of each finger). For GRABMyo we report window accuracy. CARD uses $d=32$, $\gamma=0.05$, $\eta=3$, $k_{\max}=4$, an MLP head and Kalman smoothing. Hyper-parameters were fixed on Hyser subject~1 and kept for all subjects; subject~1 is included in the averages, which slightly favours CARD and is a limitation of this draft. Experiments ran on a 4-core CPU, two subjects in parallel with two threads each (Python 3.13, scikit-learn~\cite{pedregosa2011}, PyTorch~\cite{paszke2019}).
+We report the coefficient of determination $R^2$ averaged over the five fingers and the NRMSE (RMSE divided by the 1st--99th percentile range of each finger). For GRABMyo we report window accuracy. CARD uses $d=32$, $\gamma=0.05$, $\eta=3$, $k_{\max}=4$, an MLP head and Kalman smoothing. Algorithm~\ref{alg:card} lists every step of CARD with the file and function that performs it and the hyper-parameters actually used; all reported results were produced by running this implementation, and the result files that the tables and figures are built from are released with the code. Hyper-parameters were fixed on Hyser subject~1 and kept for all subjects; subject~1 is included in the averages, which slightly favours CARD and is a limitation of this draft. Experiments ran on a 4-core CPU, two subjects in parallel with two threads each (Python 3.13, scikit-learn~\cite{pedregosa2011}, PyTorch~\cite{paszke2019}).
 
-\section{Results}
+\section{Results}\label{sec:results}
 \subsection{Train on 1-DoF, test on multi-finger (Hyser)}
 Table~\ref{tab:main} and Fig.~\ref{fig:exp}(a) give the main comparison. We rank by the median over subjects because several methods fail badly on single subjects: LR, Bayesian ridge, ridge and the MLP on RMS features extrapolate far outside the training range when multi-finger activity exceeds anything seen in 1-DoF calibration, which produces strongly negative $R^2$ on one or two subjects and dominates their means. CARD reaches a median $R^2$ of \vMCard\ (mean \vRCard$\pm$\vRCardSD, NRMSE \vNCard). The best comparison method is \vBestName\ (median \vMBest, NRMSE \vNBest), followed by the lasso and the deep-forest re-implementation of the inspiration paper (\vMDFAug). CARD is better than \vBestName\ on \vWins\ of \vNSubj\ subjects (Wilcoxon signed-rank $p=\vPWil$; Fig.~\ref{fig:exp}(d)). Signal-domain additive augmentation helps the MLP (median \vMMLP\ to \vMMLPAug) and the CNN (\vMCNN\ to \vMCNNAug), but less than CAS helps CARD. Without Kalman smoothing CARD scores \vMCardNoKF, which is still above every comparison method; the comparison methods were not smoothed, which favours CARD by about 0.06.
 
