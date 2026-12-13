@@ -1,0 +1,456 @@
+\documentclass[journal]{IEEEtran}
+\usepackage{amsmath,amssymb,amsthm,bm,mathtools}
+\usepackage{graphicx}
+\usepackage[caption=false,font=footnotesize]{subfig}
+\usepackage{booktabs,multirow,makecell}
+\usepackage{algorithm,algpseudocode}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit,calc,backgrounds}
+\usepackage{xcolor}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+\graphicspath{{figures/}}
+\newcommand{\ph}[1]{\textcolor{red!70!black}{#1}}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{remark}{Remark}
+\DeclareMathOperator{\tr}{tr}
+\DeclareMathOperator{\vect}{vec}
+\DeclareMathOperator{\Log}{Log}
+\newcommand{\Spd}{\mathcal{S}^{+}}
+\input{tables/numbers.tex}
+\makeatletter\newcommand{\tabin}[1]{\@@input #1 }\makeatother
+\hyphenation{myo-electric elec-tro-my-og-ra-phy co-var-i-ance}
+\begin{document}
+\title{CARD: Covariance-Additive Riemannian Decoding of Simultaneous Multi-Finger Force From Single-Finger High-Density EMG for Bionic Hands}
+\author{Yi-Zeng~Hsieh,~\IEEEmembership{Member,~IEEE}%
+\thanks{Draft generated on 13 December 2026 for internal review. Author list, affiliations and funding are placeholders to be completed by the authors.}%
+\thanks{Y.-Z. Hsieh is with the Department of Electrical Engineering, National Taiwan University of Science and Technology, Taipei, Taiwan.}%
+\thanks{Source code: \url{https://github.com/YiZengHsieh/tmrb-trial-paper}.}}
+\markboth{IEEE Transactions on Medical Robotics and Bionics (draft), Vol.~XX, No.~XX, 2026}{Hsieh: Covariance-Additive Riemannian Decoding for Bionic Hands}
+\maketitle
+
+\begin{abstract}
+Dexterous bionic hands need decoders that estimate the force of several fingers at once, yet recording every finger combination for calibration is tiring for an amputee user. Yuan \emph{et al.} (IEEE TMRB, 2024) showed that a multi-degree-of-freedom (DoF) decoder can be trained from single-DoF recordings by superposing 1-DoF EMG. We revisit this idea from the viewpoint of computational imaging, treating a $256$-channel high-density surface EMG (HD-sEMG) array as a sequence of spatial images, and move the superposition from the signal domain to the domain of second-order statistics. Because independent motor sources add in covariance, multi-finger spatial covariances can be synthesised \emph{exactly in expectation} by adding single-finger covariances and removing the duplicated rest term, without the random cross terms of signal-level mixing. We propose CARD, a Covariance-Additive Riemannian Decoder that (i) compresses the array with an eigen-subspace, (ii) synthesises multi-finger covariance samples, (iii) maps all samples to the tangent space of their Karcher mean, (iv) regresses finger forces with a small neural network and (v) smooths the output with a steady-state Kalman filter whose stability we prove. We derive the additivity identity, the variance of the cross terms removed, the first-order linearity of the tangent map and the invariance of Riemannian re-centring. All numbers are measured by the released code on three public PhysioNet datasets. On Hyser ($\vNSubj$ subjects, trained on 1-DoF trials only, tested on unseen multi-finger trials) CARD reaches a median $R^2$ of $\vMCard$, against $\vMBest$ for the best of 20 re-implemented comparison methods (a CNN with additive augmentation in the style of the inspiration paper), and is better on $\vWins$ of $\vNSubj$ subjects; removing covariance-additive synthesis lowers it to $\vMNoSynth$. On GRABMyo ($\vNGrab$ participants, 17 gestures, trained on day~1) Riemannian re-centring raises tangent-space logistic regression from $\vGTslrS$ to $\vGTslrRcS$ accuracy on day~3. On a gait dataset ($\vNGait$ subjects) CARD does not beat tree ensembles, which we report as a limitation. Code: \url{https://github.com/YiZengHsieh/tmrb-trial-paper}.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Myoelectric control, bionic hand, high-density surface electromyography, simultaneous and proportional control, Riemannian geometry, covariance, data augmentation, Kalman filter, computational imaging.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{A}{ dexterous} prosthetic or robotic hand is only as useful as the decoder that turns the user's muscle activity into commands. Classical myoelectric control recognises one gesture at a time~\cite{hudgins1993,englehart2003}, whereas natural grasping needs \emph{simultaneous and proportional} control of several degrees of freedom (DoFs)~\cite{jiang2009,muceli2012,hahne2014,farina2014}. Regression decoders that achieve this, from linear models~\cite{hahne2014} to convolutional networks~\cite{ameri2019}, must be calibrated on data that cover the combinations they will see. For five fingers this means $2^5-1=31$ activation patterns at several force levels, a burden that is hard to place on an amputee user. Recent work in this journal addresses calibration effort with inter-user calibration from user-defined gestures~\cite{yuan2025}, forearm-deformation sensing~\cite{cho2024}, ultrasound~\cite{bimbraw2023} and channel selection~\cite{rani2025}, and shows how shared control can offload grip-force regulation~\cite{berman2026,romeo2021}.
+
+This paper starts from Yuan \emph{et al.}, ``Training Explainable and Effective Multi-DoF EMG Decoder Using Additive 1-DoF EMG,'' IEEE TMRB, 2024~\cite{yuan2024additive} (\emph{inspiration paper}). That work synthesises multi-DoF EMG by adding single-DoF EMG and trains a deep-forest decoder~\cite{zhou2017deepforest} on the result. The idea is attractive because the user only records five single-finger tasks. Adding raw signals, however, also adds \emph{cross terms} between unrelated recordings: their expectation is zero, but on a short window they are random. We ask: \emph{in which representation is the superposition exact?}
+
+Our answer comes from computational imaging. An $8\times 8$ HD-sEMG grid is a low-resolution image of the electrical field of the forearm muscles, and its spatial covariance is the second-order ``image'' that beamforming and compressive spatial sampling work with. If finger-specific motor sources are independent, their covariances add exactly in expectation. We therefore (a) compress the $256$-channel array to a $d$-dimensional subspace, which plays the role of compressive spatial sampling, (b) synthesise multi-finger covariances by covariance addition, and (c) learn on the Riemannian manifold of symmetric positive-definite (SPD) matrices, where covariance descriptors are known to be robust~\cite{barachant2012,yger2017}. Fig.~\ref{fig:teaser} shows the pipeline on real Hyser data~\cite{jiang2021hyser}: three single-finger activation maps, their synthesis, the real multi-finger map, and the force decoded on a trial that the model never saw a sample of.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{teaser}
+\caption{Teaser (real data). Hyser subject~1, extensor-proximal (EP) $8\times8$ grid. Left: RMS maps of three 1-DoF finger trials, their power superposition (``synthesised''), and the real map of a multi-finger trial. Right: measured normalised forces of that multi-finger trial (solid) and the forces decoded by CARD (dashed), which was trained on 1-DoF trials only. Model trained by us on Hyser subject~1; no third-party pretrained weights are used.}
+\label{fig:teaser}
+\end{figure*}
+
+The contributions are:
+\begin{enumerate}
+\item \emph{Covariance-additive synthesis (CAS).} We prove that multi-finger covariances equal the sum of single-finger covariances minus $(K-1)$ copies of the rest covariance in expectation, quantify the variance of the cross terms that signal-level superposition leaves, and show which features inherit exact additivity.
+\item \emph{CARD decoder.} An eigen-subspace compression, CAS, a tangent-space map with a first-order linearity guarantee, a neural regression head and a steady-state Kalman filter with a proven stable closed loop.
+\item \emph{Measured evaluation.} On Hyser~\cite{jiang2021hyser} we compare against 20 re-implemented methods under a train-on-1-DoF, test-on-multi-DoF protocol, with ablations; we test cross-day robustness on GRABMyo~\cite{pradhan2022grabmyo} and cross-speed gait force estimation on the Multimodal Gait Dataset~\cite{katmah2026gait}. All numbers come from the released code.
+\end{enumerate}
+
+\section{Related Work}
+\subsection{Simultaneous and proportional myoelectric control}
+Jiang \emph{et al.} extracted simultaneous control signals with non-negative matrix factorisation (NMF) of muscle synergies~\cite{jiang2009,lee1999}; Muceli and Farina regressed multi-DoF kinematics with neural networks~\cite{muceli2012}; Hahne \emph{et al.} compared linear and kernel regression~\cite{hahne2014}; Ameri \emph{et al.} used a regression CNN~\cite{ameri2019}. HD-sEMG ``images'' were classified with CNNs by Geng \emph{et al.}~\cite{geng2016}, and transfer learning reduced per-user data~\cite{coteallard2019}. Reviews~\cite{farina2014} identify calibration effort and non-stationarity as the main barriers to clinical use.
+
+\subsection{Calibration and sensing in medical robotics and bionics}
+In TMRB, Yuan \emph{et al.} trained multi-DoF decoders from additive 1-DoF EMG~\cite{yuan2024additive} and later calibrated across users with user-defined gestures~\cite{yuan2025}. Other works replace or complement EMG: forearm deformation~\cite{cho2024}, forearm ultrasound for finger angles~\cite{bimbraw2023} and force myography for an exoglove~\cite{missiroli2025}. Explainable channel selection~\cite{rani2025}, biofeedback for proportional exoskeleton control~\cite{peng2024}, slip detection and prevention in prosthetic hands~\cite{romeo2021,berman2026}, gait-phase recognition from sEMG~\cite{liu2022gait}, exoskeleton assessment and control~\cite{parik2023,bergmann2023} and muscle coactivation analysis~\cite{reddy2025} complete the picture. Table~\ref{tab:related} summarises the setting of each; we do not copy accuracies from them because tasks and protocols differ.
+
+\begin{table}[!t]
+\centering
+\caption{Related TMRB Studies (Setting Only; Numbers Are Not Comparable Across Protocols)}
+\label{tab:related}
+\footnotesize
+\begin{tabular}{@{}p{1.25cm}p{1.6cm}p{4.6cm}@{}}
+\toprule
+Ref. & Sensing & Problem addressed \\ \midrule
+\cite{yuan2024additive} 2024 & HD-sEMG & multi-DoF decoder from additive 1-DoF EMG (inspiration) \\
+\cite{yuan2025} 2025 & sEMG & inter-user calibration with user-defined gestures \\
+\cite{cho2024} 2024 & deformation & forearm-posture effect on gesture recognition \\
+\cite{bimbraw2023} 2023 & ultrasound & hand configuration and finger joint angles \\
+\cite{rani2025} 2025 & sEMG & SHAP-guided channel/feature selection \\
+\cite{missiroli2025} 2025 & FMG & force-myography-controlled exoglove \\
+\cite{peng2024} 2024 & sEMG & biofeedback for proportional exoskeleton control \\
+\cite{berman2026} 2026 & tactile & slip-prevention grip-force shared control \\
+\cite{liu2022gait} 2022 & sEMG & gait-phase recognition for an exoskeleton \\
+\cite{reddy2025} 2025 & sEMG & lower-limb coactivation (transfer entropy) \\ \bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Riemannian geometry of covariance descriptors}
+SPD matrices form a Riemannian manifold with the affine-invariant metric~\cite{pennec2006,moakher2005}; the log-Euclidean metric is a cheaper alternative~\cite{arsigny2007}. Barachant \emph{et al.} classified EEG covariances with minimum distance to the Riemannian mean (MDM) and tangent-space classifiers~\cite{barachant2012}; Zanini \emph{et al.} re-centred each session to the identity to transfer across sessions~\cite{zanini2018}. Gaussian distributions embed in SPD matrices of one larger size~\cite{calvo1990,lovric2000}. Shrinkage keeps sample covariances well conditioned~\cite{ledoit2004}. To our knowledge covariance-level synthesis of unseen motor combinations has not been studied.
+
+\section{Method}
+\subsection{Problem and notation}
+Let $\bm{x}_t\in\mathbb{R}^{M}$ be the HD-sEMG sample at time $t$ ($M=256$ electrodes, block-averaged to $M'=64$ channels in our implementation) and $\bm{f}_t\in\mathbb{R}^{K}$ the normalised forces of the $K=5$ fingers. A window of $W$ samples gives the sample covariance $\bm{C}=\frac1W\sum_t \bm{x}_t\bm{x}_t^\top\in\Spd_{M'}$ and the mean force $\bar{\bm f}$. The calibration set $\mathcal{D}_1=\{(\bm C_i,\bar{\bm f}_i, g_i)\}$ contains only \emph{1-DoF} windows, where $g_i\in\{1,\dots,K\}$ is the instructed finger. The goal is a map $\hat{\bm f}=h(\bm C)$ that is accurate on multi-DoF windows that never appear in $\mathcal D_1$.
+
+\subsection{Generative model and covariance additivity}
+We model the recorded field as a superposition of finger-specific sources and a background:
+\begin{equation}
+\bm x_t=\sum_{k=1}^{K}\bm A_k\bm s_{k,t}+\bm n_t ,
+\label{eq:gen}
+\end{equation}
+where $\bm A_k$ is the spatial mixing (``point-spread'') of the motor units that drive finger $k$, $\bm s_{k,t}$ their zero-mean activity and $\bm n_t$ the background (rest activity and noise) with covariance $\bm\Sigma_n$.
+
+\begin{proposition}[Covariance additivity]\label{prop:add}
+If $\bm s_{1,t},\dots,\bm s_{K,t},\bm n_t$ are mutually independent and zero mean, then for any active set $\mathcal K$
+\begin{equation}
+\mathbb E[\bm C_{\mathcal K}]=\sum_{k\in\mathcal K}\mathbb E[\bm C_{\{k\}}]-(|\mathcal K|-1)\,\bm\Sigma_n ,
+\label{eq:cas}
+\end{equation}
+where $\bm C_{\{k\}}$ is the covariance of a 1-DoF window of finger $k$ at the same activation level.
+\end{proposition}
+\begin{IEEEproof}
+By independence $\mathbb E[\bm x\bm x^\top]=\sum_{k\in\mathcal K}\bm A_k\bm\Sigma_k\bm A_k^\top+\bm\Sigma_n$. For a single finger the same holds with one term, so $\mathbb E[\bm C_{\{k\}}]-\bm\Sigma_n=\bm A_k\bm\Sigma_k\bm A_k^\top$. Summing over $\mathcal K$ and adding $\bm\Sigma_n$ once gives \eqref{eq:cas}.
+\end{IEEEproof}
+
+\begin{lemma}[Cross terms of signal-level superposition]\label{lem:cross}
+Let $\bm y_t=\bm x^{(1)}_t+\bm x^{(2)}_t$ be the sum of two independent recorded windows, each with zero mean, covariance $\bm\Sigma^{(j)}$ and samples independent over $t$. Then $\bm C_y=\bm C^{(1)}+\bm C^{(2)}+\bm E$ with $\mathbb E[\bm E]=\bm 0$ and
+\begin{equation}
+\mathbb E\,\|\bm E\|_F^2=\frac{2}{W}\Big[\tr\!\big(\bm\Sigma^{(1)}\big)\tr\!\big(\bm\Sigma^{(2)}\big)+\tr\!\big(\bm\Sigma^{(1)}\bm\Sigma^{(2)}\big)\Big].
+\end{equation}
+\end{lemma}
+\begin{IEEEproof}
+$\bm E=\frac1W\sum_t(\bm x^{(1)}_t\bm x^{(2)\top}_t+\bm x^{(2)}_t\bm x^{(1)\top}_t)$. Independence gives $\mathbb E[\bm E]=\bm 0$. For one sample with independent zero-mean $\bm a,\bm b$, $\mathbb E\|\bm a\bm b^\top+\bm b\bm a^\top\|_F^2=2\,\mathbb E[\|\bm a\|^2\|\bm b\|^2]+2\,\mathbb E[(\bm a^\top\bm b)^2]=2\tr\bm\Sigma^{(1)}\tr\bm\Sigma^{(2)}+2\tr(\bm\Sigma^{(1)}\bm\Sigma^{(2)})$. Cross products of different samples have zero mean, so the sum over $t$ scaled by $1/W^2$ gives the factor $1/W$.
+\end{IEEEproof}
+Signal superposition~\cite{yuan2024additive} also adds the rest activity $K$ times. CAS in \eqref{eq:cas} removes both effects: it has no cross term and subtracts the duplicated background. A further consequence is the following.
+
+\begin{remark}[Which features are exactly additive]
+Any linear functional $\phi(\bm C)=\tr(\bm Q\bm C)$ inherits \eqref{eq:cas}. Channel power ($\bm Q=\bm e_m\bm e_m^\top$), and hence squared RMS, is additive; RMS, waveform length or log-power are not. This motivates the ``power'' variant of signal augmentation we use for the baselines (Section~\ref{sec:setup}).
+\end{remark}
+
+\subsection{Compressive spatial sampling}
+A $64\times64$ covariance has $2080$ free entries for about $10^3$ calibration windows. We project onto the dominant eigen-subspace of the mean calibration covariance $\bar{\bm C}=\bm U\bm\Lambda\bm U^\top$, $\bm P_d=\bm U_{:,1:d}$, and use
+\begin{equation}
+\tilde{\bm C}=(1-\gamma)\bm P_d^\top\bm C\bm P_d+\gamma\,\tfrac{\tr(\bm P_d^\top\bm C\bm P_d)}{d}\bm I_d ,
+\end{equation}
+a shrinkage~\cite{ledoit2004} with $\gamma=0.05$. Because projection is linear, $\bm P_d^\top(\cdot)\bm P_d$ commutes with \eqref{eq:cas}, so CAS can be applied after compression at $\mathcal O(d^2)$ cost. In imaging terms, $\bm P_d$ is a data-adapted compressive measurement of the spatial field.
+
+\subsection{Synthesis}
+Given 1-DoF compressed covariances grouped by finger, a rest covariance $\hat{\bm\Sigma}_n$ (mean of windows whose force norm is below $0.05$) and a desired number of samples $N_s=\eta|\mathcal D_1|$ ($\eta=3$), each synthetic sample draws $k\sim\mathcal U\{2,\dots,k_{\max}\}$ distinct fingers, one window of each, and sets
+\begin{equation}
+\bm C^{s}=\Pi_{\epsilon}\Big(\sum_{j=1}^{k}\tilde{\bm C}_{i_j}-(k-1)\hat{\bm\Sigma}_n\Big),\qquad \bm f^{s}=\sum_{j}\bar{\bm f}_{i_j},
+\end{equation}
+where $\Pi_\epsilon$ floors the eigenvalues at $\epsilon$ times the largest one, keeping $\bm C^{s}$ in $\Spd_d$. The force label is the sum of the 1-DoF labels; residual forces of the non-instructed fingers in 1-DoF trials are kept, so crosstalk is modelled rather than ignored.
+
+\subsection{Tangent-space features}
+With the affine-invariant metric, the Karcher mean $\bm M$ of the training set (real and synthetic) solves $\sum_i\Log_{\bm M}(\bm C_i)=\bm 0$ and is computed by the fixed point
+\begin{equation}
+\bm M\leftarrow \bm M^{1/2}\exp\!\Big(\tfrac1N\sum_i\log(\bm M^{-1/2}\bm C_i\bm M^{-1/2})\Big)\bm M^{1/2}
+\end{equation}
+\cite{moakher2005,pennec2006}. Each matrix is mapped to
+\begin{equation}
+\bm z(\bm C)=\vect_{\sqrt2}\big(\log(\bm M^{-1/2}\bm C\bm M^{-1/2})\big)\in\mathbb R^{d(d+1)/2},
+\label{eq:ts}
+\end{equation}
+where $\vect_{\sqrt2}$ stacks the upper triangle and multiplies off-diagonal entries by $\sqrt2$, so that $\|\bm z(\bm C)\|_2=\delta_R(\bm C,\bm M)$, the Riemannian distance~\cite{barachant2012}.
+
+\begin{proposition}[First-order linearity]\label{prop:lin}
+For $\bm C=\bm M+\bm\Delta$ with $\|\bm M^{-1/2}\bm\Delta\bm M^{-1/2}\|<1$,
+\begin{equation}
+\bm z(\bm M+\bm\Delta)=\vect_{\sqrt2}(\bm M^{-1/2}\bm\Delta\bm M^{-1/2})+\mathcal O(\|\bm\Delta\|^2).
+\end{equation}
+Hence, near $\bm M$, $\bm z$ of a CAS sample equals the sum of the single-finger $\bm z$-increments minus $(k-1)$ rest increments, up to second order.
+\end{proposition}
+\begin{IEEEproof}
+$\log(\bm I+\bm X)=\bm X-\bm X^2/2+\dots$ for $\|\bm X\|<1$ with $\bm X=\bm M^{-1/2}\bm\Delta\bm M^{-1/2}$; $\vect_{\sqrt2}$ is linear. Linearity of $\bm\Delta\mapsto\bm X$ and \eqref{eq:cas} give the second statement.
+\end{IEEEproof}
+A linear head on $\bm z$ thus extrapolates additively to unseen combinations, while the nonlinear head we use corrects second-order terms and the saturation of force with activation.
+
+\subsection{Regression head and Kalman smoothing}
+The features are standardised and regressed by an MLP with two hidden layers (256 and 128 ReLU units, weight decay $10^{-3}$, early stopping)~\cite{pedregosa2011}. The raw outputs $\bm y_t$ are filtered per finger with a constant-velocity model $\bm\xi_{t+1}=\bm A\bm\xi_t+\bm w_t$, $y_t=\bm H\bm\xi_t+v_t$, with $\bm A=\begin{bsmallmatrix}1&\Delta\\0&1\end{bsmallmatrix}$, $\bm H=[1\;0]$, $\mathrm{cov}(\bm w)=q\begin{bsmallmatrix}\Delta^3/3&\Delta^2/2\\\Delta^2/2&\Delta\end{bsmallmatrix}$ and $\mathrm{var}(v)=r$~\cite{kalman1960}. The steady-state gain is $\bm K=\bm P\bm H^\top(\bm H\bm P\bm H^\top+r)^{-1}$, where $\bm P$ solves the discrete algebraic Riccati equation (DARE)
+\begin{equation}
+\bm P=\bm A\bm P\bm A^\top-\bm A\bm P\bm H^\top(\bm H\bm P\bm H^\top+r)^{-1}\bm H\bm P\bm A^\top+\bm Q .
+\end{equation}
+
+\begin{proposition}[Stability]\label{prop:stab}
+For $q,r>0$ the DARE has a unique stabilising solution and the filter's closed-loop matrix $(\bm I-\bm K\bm H)\bm A$ has spectral radius $<1$.
+\end{proposition}
+\begin{IEEEproof}
+$(\bm A,\bm H)$ is observable (its observability matrix $[\bm H;\bm H\bm A]=\begin{bsmallmatrix}1&0\\1&\Delta\end{bsmallmatrix}$ is full rank) and $(\bm A,\bm Q^{1/2})$ is controllable because $\bm Q\succ0$ for $\Delta>0$. Standard Riccati theory then gives the unique stabilising solution and a Schur-stable closed loop.
+\end{IEEEproof}
+Fig.~\ref{fig:exp}(g) verifies the proposition numerically over five decades of $q/r$ and shows the resulting low-pass responses. With $\Delta=0.1$~s we use $q=5$ and $r=0.02$ (chosen on subject~1 of Hyser and fixed for all subjects).
+
+\subsection{Cross-session re-centring and envelope data}
+For classification across days, every session $s$ is re-centred by its own unsupervised Karcher mean $\bm M_s$: $\bm C\mapsto\bm M_s^{-1/2}\bm C\bm M_s^{-1/2}$~\cite{zanini2018}. Because the affine-invariant mean is congruence equivariant, $\mathrm{mean}(\bm G\bm C_i\bm G^\top)=\bm G\,\mathrm{mean}(\bm C_i)\bm G^\top$ for any invertible $\bm G$; a session shift of the form $\bm C\mapsto\bm G_s\bm C\bm G_s^\top$ (electrode displacement or impedance change acting linearly on the field) is therefore removed up to a rotation. When only EMG envelopes $\bm e_t$ are available (gait data), we use the Gaussian embedding~\cite{calvo1990,lovric2000} of the last $L=8$ envelope samples,
+\begin{equation}
+\mathcal N(\bm\mu,\bm\Sigma)\mapsto\begin{bmatrix}\bm\Sigma+\bm\mu\bm\mu^\top&\bm\mu\\\bm\mu^\top&1\end{bmatrix}\in\Spd_{13},
+\end{equation}
+which keeps both level and co-variation of the 12 muscles.
+
+\begin{figure*}[!t]
+\centering
+\resizebox{0.92\textwidth}{!}{%
+\begin{tikzpicture}[node distance=4mm and 4mm, every node/.style={font=\footnotesize},
+ blk/.style={draw,rounded corners,fill=blue!6,minimum height=8mm,align=center,text width=17mm},
+ syn/.style={blk,fill=red!8}, arr/.style={-{Latex[length=2mm]},thick}]
+\node[blk] (in) {HD-sEMG\\$4{\times}8{\times}8$ grids};
+\node[blk,right=of in] (cov) {window\\covariance $\bm C$};
+\node[blk,right=of cov] (cmp) {compress\\$\bm P_d^\top\bm C\bm P_d$};
+\node[syn,below=7mm of cmp] (cas) {CAS:\\$\sum_k\tilde{\bm C}_k-(k{-}1)\hat{\bm\Sigma}_n$};
+\node[blk,right=of cmp] (ts) {tangent map\\$\log(\bm M^{-\frac12}\bm C\bm M^{-\frac12})$};
+\node[blk,right=of ts] (mlp) {MLP\\head};
+\node[blk,right=of mlp] (kf) {Kalman\\(DARE gain)};
+\node[blk,right=of kf,fill=green!8] (out) {5 finger\\forces};
+\node[blk,below=7mm of in,fill=gray!10] (one) {1-DoF\\calibration};
+\draw[arr] (in)--(cov); \draw[arr] (cov)--(cmp); \draw[arr] (cmp)--(ts); \draw[arr] (ts)--(mlp); \draw[arr] (mlp)--(kf); \draw[arr] (kf)--(out);
+\draw[arr,dashed] (one)-|(cov); \draw[arr,dashed,red!60!black] (cmp)--(cas); \draw[arr,dashed,red!60!black] (cas)-|node[pos=0.25,below,font=\scriptsize]{training only}(ts);
+\begin{scope}[on background layer]
+\node[draw=gray,dashed,fit=(cmp)(ts)(cas),inner sep=2mm,label={[font=\scriptsize]above:Riemannian feature space}] {};
+\end{scope}
+\end{tikzpicture}}
+\caption{CARD architecture. Solid arrows: inference path. Dashed arrows: calibration path, where covariance-additive synthesis (CAS) creates multi-finger samples from 1-DoF windows.}
+\label{fig:arch}
+\end{figure*}
+
+\begin{figure}[!t]
+\centering
+\resizebox{0.9\columnwidth}{!}{%
+\begin{tikzpicture}[node distance=3.5mm, every node/.style={font=\footnotesize},
+ st/.style={draw,rounded corners,fill=blue!5,text width=55mm,align=center,minimum height=6mm},
+ dec/.style={draw,diamond,aspect=3,fill=yellow!15,align=center,inner sep=1pt}, arr/.style={-{Latex[length=2mm]},thick}]
+\node[st] (a) {record 5 single-finger tasks (1-DoF), 3 repetitions};
+\node[st,below=of a] (b) {200-ms windows, 100-ms hop: covariance + mean force};
+\node[st,below=of b] (c) {per-trial baseline removal; per-finger force scaling};
+\node[st,below=of c] (d) {eigen-subspace $\bm P_d$, shrinkage, rest covariance};
+\node[st,below=of d,fill=red!8] (e) {synthesise $\eta|\mathcal D_1|$ samples with $2\le k\le k_{\max}$};
+\node[st,below=of e] (f) {Karcher mean $\bm M$; tangent features; train MLP};
+\node[dec,below=of f] (g) {online window?};
+\node[st,below=of g] (h) {compress $\rightarrow$ tangent $\rightarrow$ MLP $\rightarrow$ Kalman $\rightarrow$ hand};
+\draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d); \draw[arr] (d)--(e); \draw[arr] (e)--(f); \draw[arr] (f)--(g); \draw[arr] (g)--node[right]{yes}(h);
+\draw[arr] (h.east)--++(4mm,0)|-(g.east);
+\end{tikzpicture}}
+\caption{Flowchart of calibration (top six steps) and online use (bottom loop).}
+\label{fig:flow}
+\end{figure}
+
+\begin{algorithm}[!t]
+\caption{CARD calibration and inference}
+\label{alg:card}
+\begin{algorithmic}[1]
+\Require 1-DoF windows $\{(\bm C_i,\bar{\bm f}_i,g_i)\}_{i=1}^{N}$; $d,\gamma,\eta,k_{\max}$; $q,r,\Delta$
+\State $s\gets\frac1{NM'}\sum_i\tr\bm C_i$;\; $\bm C_i\gets\bm C_i/s$
+\State $\bm P_d\gets$ top-$d$ eigenvectors of $\frac1N\sum_i\bm C_i$;\; $\tilde{\bm C}_i\gets\mathrm{shrink}_\gamma(\bm P_d^\top\bm C_i\bm P_d)$
+\State $\hat{\bm\Sigma}_n\gets\mathrm{mean}\{\tilde{\bm C}_i:\|\bar{\bm f}_i\|<0.05\}$
+\For{$j=1$ to $\eta N$}
+  \State draw $k\in\{2,..,k_{\max}\}$, distinct fingers $g^{(1..k)}$, one window $i_l$ of each
+  \State $\bm C^s_j\gets\Pi_\epsilon(\sum_l\tilde{\bm C}_{i_l}-(k-1)\hat{\bm\Sigma}_n)$;\; $\bm f^s_j\gets\sum_l\bar{\bm f}_{i_l}$
+\EndFor
+\State $\bm M\gets$ Karcher mean (fixed point) of a subsample of all matrices
+\State $\bm z\gets$ \eqref{eq:ts} for all matrices; fit scaler and MLP on $(\bm z,\bm f)$
+\State $\bm K\gets$ DARE gain$(q,r,\Delta)$
+\Statex \textbf{Inference} (each new window $\bm C_t$):
+\State $\bm y_t\gets\mathrm{MLP}(\bm z(\mathrm{shrink}_\gamma(\bm P_d^\top\bm C_t\bm P_d/s)))$
+\State $\hat{\bm\xi}_t\gets\bm A\hat{\bm\xi}_{t-1}+\bm K(\bm y_t-\bm H\bm A\hat{\bm\xi}_{t-1})$;\; output $\bm H\hat{\bm\xi}_t$
+\end{algorithmic}
+\end{algorithm}
+
+\section{Experimental Setup}\label{sec:setup}
+\subsection{Datasets}
+All data come from PhysioNet~\cite{goldberger2000} (Table~\ref{tab:data}).
+
+\emph{Hyser}~\cite{jiang2021hyser}: 256-channel monopolar HD-sEMG (four $8\times8$ grids on extensor and flexor, distal and proximal) at 2048~Hz with five finger-force channels at 100~Hz. We use session~1 of subjects 1--\vNSubj: 15 1-DoF trials (5 fingers $\times$ 3 repetitions) for training and all 30 multi-DoF (N-DoF) trials (15 combinations $\times$ 2) for testing. Each $2\times2$ electrode block is averaged (64 channels). Windows are 200~ms with a 100-ms hop. Forces are baseline-corrected per trial (median of the first 1.8~s) and scaled per finger by the 95th percentile of $|f|$ in that finger's 1-DoF trials.
+
+\emph{GRABMyo}~\cite{pradhan2022grabmyo}: 16 forearm channels at 2048~Hz, 16 gestures and rest (17 classes), 7 trials per class on each of 3 days. Participants 1--\vNGrab; band-pass 20--500~Hz; 200/100-ms windows. Train on day 1, test on days 2 and 3.
+
+\emph{Multimodal Gait Dataset}~\cite{katmah2026gait}: 12 bilateral lower-limb EMG envelopes (about 16~Hz) and force plates during treadmill walking at 0.5, 0.75 and 1.0~m/s. The target is the vertical ground reaction force (GRF) of each foot, normalised by body weight. We train on 0.5 and 0.75~m/s and test on 1.0~m/s. Only the \vNGait\ subjects whose EMG and force-plate recordings have equal duration (within 1~s) for all three speeds are used, because the files carry no common time stamp and we assume a synchronous start.
+
+\begin{table}[!t]
+\centering
+\caption{Datasets and Protocols (All Public, Real Recordings)}
+\label{tab:data}
+\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & Hyser & GRABMyo & Gait \\ \midrule
+Channels used & 64 cov. / 256 RMS & 16 & 12 envelopes \\
+Sampling & 2048 Hz & 2048 Hz & $\approx$16 Hz \\
+Subjects used & \vNSubj & \vNGrab & \vNGait \\
+Target & 5 finger forces & 17 classes & 2 vertical GRFs \\
+Train & 1-DoF trials & day 1 & 0.5, 0.75 m/s \\
+Test & N-DoF trials & days 2, 3 & 1.0 m/s \\
+Windows/subject (train/test) & 3720 / 7440 & 5712 / 11424 & $\approx$1900 / 960 \\
+Metric & $R^2$, NRMSE & accuracy & $R^2$, RMSE \\ \bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Comparison methods}
+We re-implemented 20 methods; all receive the same windows and labels. Fifteen regress the standardised RMS vector of all 256 channels: linear regression (LR)~\cite{hudgins1993}, ridge~\cite{hoerl2000}, lasso~\cite{tibshirani1996}, elastic net~\cite{zou2005}, PLS~\cite{wold2001}, Bayesian ridge, kernel ridge with an RBF kernel (KRR)~\cite{hahne2014}, SVR~\cite{smola2004}, $k$NN, a decision tree, random forest (RF)~\cite{breiman2001}, extra trees~\cite{geurts2006}, histogram gradient boosting (HistGB)~\cite{friedman2001}, an MLP~\cite{ameri2019} and an NMF synergy decoder~\cite{jiang2009,lee1999}. CNN-2D treats the four $8\times8$ log-RMS grids as a 4-channel image~\cite{geng2016,paszke2019}. TS-Ridge is a tangent-space ridge regressor on uncompressed covariances~\cite{barachant2012}. Three methods follow the inspiration paper~\cite{yuan2024additive}: a two-level cascade forest~\cite{zhou2017deepforest}, an MLP and a CNN-2D, each trained with additive augmentation. Because RMS is not additive, we add channel \emph{powers} (RMS$^2$) and subtract $(k-1)$ rest powers, the exactly additive variant (Remark~1); this is our re-implementation, not the authors' code.
+
+Published accuracies on Hyser use other protocols and metrics, so we do not place them in the same table; every number in Table~\ref{tab:main} was measured by us.
+
+\subsection{Metrics and implementation}
+We report the coefficient of determination $R^2$ averaged over the five fingers and the NRMSE (RMSE divided by the 1st--99th percentile range of each finger). For GRABMyo we report window accuracy. CARD uses $d=32$, $\gamma=0.05$, $\eta=3$, $k_{\max}=4$, an MLP head and Kalman smoothing. Hyper-parameters were fixed on Hyser subject~1 and kept for all subjects; subject~1 is included in the averages, which slightly favours CARD and is a limitation of this draft. Experiments ran on a 4-core CPU, two subjects in parallel with two threads each (Python 3.13, scikit-learn~\cite{pedregosa2011}, PyTorch~\cite{paszke2019}).
+
+\section{Results}
+\subsection{Train on 1-DoF, test on multi-finger (Hyser)}
+Table~\ref{tab:main} and Fig.~\ref{fig:exp}(a) give the main comparison. We rank by the median over subjects because several methods fail badly on single subjects: LR, Bayesian ridge, ridge and the MLP on RMS features extrapolate far outside the training range when multi-finger activity exceeds anything seen in 1-DoF calibration, which produces strongly negative $R^2$ on one or two subjects and dominates their means. CARD reaches a median $R^2$ of \vMCard\ (mean \vRCard$\pm$\vRCardSD, NRMSE \vNCard). The best comparison method is \vBestName\ (median \vMBest, NRMSE \vNBest), followed by the lasso and the deep-forest re-implementation of the inspiration paper (\vMDFAug). CARD is better than \vBestName\ on \vWins\ of \vNSubj\ subjects (Wilcoxon signed-rank $p=\vPWil$; Fig.~\ref{fig:exp}(d)). Signal-domain additive augmentation helps the MLP (median \vMMLP\ to \vMMLPAug) and the CNN (\vMCNN\ to \vMCNNAug), but less than CAS helps CARD. Without Kalman smoothing CARD scores \vMCardNoKF, which is still above every comparison method; the comparison methods were not smoothed, which favours CARD by about 0.06.
+
+\begin{table*}[!t]
+\centering
+\caption{Hyser, Train on 1-DoF and Test on N-DoF Trials: 20 Methods vs. CARD (Median and Mean$\pm$SD Over Subjects, Sorted by Median; All Measured by Us)}
+\label{tab:main}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lllcccc@{}}
+\toprule
+Method & Family & Orig. & med. $R^2\uparrow$ & $R^2$ mean$\pm$SD & NRMSE$\downarrow$ & Fit (s) \\ \midrule
+\tabin{tables/hyser_main.tex}
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Ablation and sensitivity}
+Table~\ref{tab:abl} and Fig.~\ref{fig:exp}(c) remove one component at a time. Removing synthesis lowers the median to \vMNoSynth\ (mean change $-0.20$), the largest drop among the components that can be switched off. Replacing the MLP by a ridge head costs about as much, which agrees with Proposition~\ref{prop:lin}: the tangent map is only linear to first order. Euclidean covariance entries with the same synthesis fail (mean \vREucl), which supports learning in the tangent space. Limiting synthesis to pairs is slightly \emph{better} (mean \vRKtwo\ against \vRCard); $k_{\max}=4$ was fixed before this ablation was run and is not optimal. The subspace size matters little between $d=24$ and $d=32$.
+
+\begin{table}[!t]
+\centering
+\caption{Ablation of CARD on Hyser ($\Delta$: Change of Mean $R^2$ Relative to the Full Model)}
+\label{tab:abl}
+\scriptsize\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Variant & med. $R^2$ & $R^2$ mean$\pm$SD & $\Delta$ mean & NRMSE \\ \midrule
+\tabin{tables/hyser_ablation.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Effect of the number of active fingers}
+Hyser N-DoF trials are instructed combinations, but the measured forces show that four or five fingers are usually active because of mechanical and neural coupling. Table~\ref{tab:byk} and Fig.~\ref{fig:exp}(b) group trials by the number of fingers whose 95th-percentile force exceeds 0.25. Table~\ref{tab:finger} gives the per-finger $R^2$.
+
+\begin{table}[!t]
+\centering
+\caption{Median $R^2$ Over Subjects by Number of Active Fingers in the Test Trial (Hyser)}
+\label{tab:byk}
+\scriptsize
+\input{tables/hyser_byk.tex}
+\end{table}
+
+\begin{table}[!t]
+\centering
+\caption{Per-Finger Median $R^2$ Over Subjects on Hyser N-DoF Trials}
+\label{tab:finger}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Method & Thumb & Index & Middle & Ring & Little \\ \midrule
+\tabin{tables/hyser_finger.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{How close are synthesised samples to real ones?}
+Fig.~\ref{fig:real}(i) compares a real multi-finger covariance with its CAS reconstruction, and Fig.~\ref{fig:exp}(h) gives, for 400 real N-DoF windows of subject~1, the tangent-space distance to the nearest synthesised window and to the nearest real 1-DoF window. The medians are \vDSyn\ and \vDOne. Synthesised samples are therefore \emph{not} nearer to individual real multi-finger windows; their benefit is to cover the multi-finger \emph{label} region with plausible features (Fig.~\ref{fig:real}(m)), not to reproduce individual windows. Coupling between fingers, which violates the independence assumption of Proposition~\ref{prop:add}, is the likely reason.
+
+\subsection{Cross-day robustness (GRABMyo)}
+Table~\ref{tab:grab} and Fig.~\ref{fig:exp}(e) show that Riemannian re-centring raises tangent-space logistic regression from \vGTslrT\ to \vGTslrRcT\ (day 2) and from \vGTslrS\ to \vGTslrRcS\ (day 3), and TS-SVM from \vGTsvmS\ to \vGTsvmRcS\ on day 3, with no labels from the test day. Time-domain LDA~\cite{englehart2003} scores \vGLdaT\ and \vGLdaS. Fig.~\ref{fig:real}(o)--(q) show the confusion matrices and the session clusters before and after re-centring.
+
+\begin{table}[!t]
+\centering
+\caption{GRABMyo Window Accuracy, Train Day 1 (Mean$\pm$SD Over Participants)}
+\label{tab:grab}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{without re-centring} & \multicolumn{2}{c}{with re-centring} \\
+Method & day 2 & day 3 & day 2 & day 3 \\ \midrule
+\tabin{tables/grabmyo.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cross-speed gait force (negative result)}
+Table~\ref{tab:gait} and Fig.~\ref{fig:exp}(f) show that on EMG envelopes the CARD pipeline (Gaussian SPD embedding, tangent space, MLP, Kalman) reaches a median $R^2$ of \vGaCard, below $k$NN (\vGaKnn) and RF (\vGaRF) on lagged envelopes. Gait is strongly periodic and the envelopes are already low-rate, so nonparametric regressors that match the gait cycle are hard to beat; covariance of 8 envelope samples (0.5~s) discards phase information. We keep this result to delimit where CARD helps.
+
+\begin{table}[!t]
+\centering
+\caption{Gait Dataset, Train 0.5/0.75 m/s, Test 1.0 m/s (Vertical GRF)}
+\label{tab:gait}
+\scriptsize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Method & $R^2$ mean$\pm$SD & median & RMSE (BW) \\ \midrule
+\tabin{tables/gait.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cost}
+Training CARD takes on average \vFitCard~s per subject on 2 CPU threads (Fig.~\ref{fig:exp}(i)); inference (compression, tangent map and MLP, averaged over a batch of 200 windows) takes \vLat~ms per window, well inside a 100-ms control period.
+
+\begin{figure*}[!t]
+\centering
+\subfloat[Hyser: all 21 methods (Hyser, models trained by us)]{\includegraphics[width=0.48\textwidth]{e01_hyser_bars}}\hfil
+\subfloat[Hyser: $R^2$ vs. number of active fingers]{\includegraphics[width=0.30\textwidth]{e02_by_k}}\\
+\subfloat[Hyser: ablation of CARD]{\includegraphics[width=0.30\textwidth]{e03_ablation}}\hfil
+\subfloat[Hyser: per-subject CARD vs. best comparison]{\includegraphics[width=0.27\textwidth]{e04_scatter}}\hfil
+\subfloat[GRABMyo: cross-day accuracy of 11 classifiers]{\includegraphics[width=0.40\textwidth]{e05_grabmyo}}\\
+\subfloat[Gait: $R^2$ at the unseen speed]{\includegraphics[width=0.30\textwidth]{e06_gait}}\hfil
+\subfloat[Kalman closed-loop radius and frequency response (Prop.~\ref{prop:stab})]{\includegraphics[width=0.40\textwidth]{e07_kalman}}\hfil
+\subfloat[Hyser S1: distance of real N-DoF windows to real 1-DoF and to synthesised windows]{\includegraphics[width=0.28\textwidth]{e08_synth_fidelity}}\\
+\subfloat[Hyser: training time vs. $R^2$]{\includegraphics[width=0.30\textwidth]{e09_time_vs_r2}}
+\caption{Experimental results (all measured with the released code on the stated public datasets).}
+\label{fig:exp}
+\end{figure*}
+
+\begin{figure*}[!p]
+\centering
+\subfloat[Hyser S1, 1-DoF index trial: raw HD-sEMG and force]{\includegraphics[width=0.48\textwidth]{r01_hyser_raw}}\hfil
+\subfloat[Hyser S1: mean RMS maps, 1-DoF thumb]{\includegraphics[width=0.48\textwidth]{r02_map_thumb}}\\
+\subfloat[Hyser S1: 1-DoF index]{\includegraphics[width=0.48\textwidth]{r03_map_index}}\hfil
+\subfloat[Hyser S1: 1-DoF middle]{\includegraphics[width=0.48\textwidth]{r04_map_middle}}\\
+\subfloat[Hyser S1: 1-DoF ring]{\includegraphics[width=0.48\textwidth]{r05_map_ring}}\hfil
+\subfloat[Hyser S1: 1-DoF little]{\includegraphics[width=0.48\textwidth]{r06_map_little}}\\
+\subfloat[Hyser S1: real N-DoF map]{\includegraphics[width=0.48\textwidth]{r07_map_ndof_real}}\hfil
+\subfloat[Hyser S1: synthesised map for the same fingers]{\includegraphics[width=0.48\textwidth]{r08_map_ndof_synth}}\\
+\subfloat[Hyser S1: real vs. CAS covariance]{\includegraphics[width=0.48\textwidth]{r09_cov_real_vs_synth}}\hfil
+\subfloat[Hyser S1, N-DoF trial: forces, CARD]{\includegraphics[width=0.48\textwidth]{r10_force_trial1}}
+\caption{Real-data results, part 1 (Hyser~\cite{jiang2021hyser}). Models: CARD trained by us on the 1-DoF trials of each subject and evaluated on its held-out N-DoF trials.}
+\label{fig:real}
+\end{figure*}
+
+\begin{figure*}[!p]
+\centering
+\ContinuedFloat
+\subfloat[Hyser S1, second N-DoF trial: CARD]{\includegraphics[width=0.48\textwidth]{r11_force_trial2}}\hfil
+\subfloat[Hyser S1, third N-DoF trial: CARD, Ridge, MLP+AddAug]{\includegraphics[width=0.48\textwidth]{r12_force_trial3}}\\
+\subfloat[Hyser S1: tangent-space PCA of real 1-DoF, CAS and real N-DoF windows]{\includegraphics[width=0.36\textwidth]{r13_tangent_pca}}\hfil
+\subfloat[GRABMyo P1, day 1: raw forearm sEMG of three gestures]{\includegraphics[width=0.48\textwidth]{r14_grabmyo_raw}}\\
+\subfloat[GRABMyo: TS-LR confusion, day 3 (summed over participants)]{\includegraphics[width=0.32\textwidth]{r15_cm_tslr}}\hfil
+\subfloat[GRABMyo: TS-LR + re-centring, day 3]{\includegraphics[width=0.32\textwidth]{r16_cm_tslr_rc}}\hfil
+\subfloat[GRABMyo P1: tangent vectors before/after re-centring]{\includegraphics[width=0.34\textwidth]{r17_grabmyo_recenter}}\\
+\subfloat[Gait, first subject: vertical GRF, CARD and TDNN-Ridge at 1.0 m/s]{\includegraphics[width=0.48\textwidth]{r18_gait_a}}\hfil
+\subfloat[Gait, second subject: same]{\includegraphics[width=0.48\textwidth]{r19_gait_b}}\\
+\subfloat[Gait S10: EMG envelopes and GRF (raw data)]{\includegraphics[width=0.48\textwidth]{r20_gait_emg}}
+\caption{Real-data results, part 2: Hyser~\cite{jiang2021hyser}, GRABMyo~\cite{pradhan2022grabmyo} (TS-LR trained by us on day 1) and the Multimodal Gait Dataset~\cite{katmah2026gait} (CARD and TDNN-Ridge trained by us on 0.5/0.75~m/s).}
+\end{figure*}
+
+\section{Discussion}
+\emph{Why covariance and not signals?} Lemma~\ref{lem:cross} shows that signal addition injects cross terms whose energy scales like the product of the two signal powers divided by the number of samples in the window (real EMG samples are correlated over time, so the effective number is smaller and the cross terms larger); how large they are relative to the signal depends on the window length and on the temporal correlation of the EMG, and we did not measure it separately. CAS avoids them by construction and also avoids counting the rest activity several times.
+
+\emph{Where the assumptions fail.} Fingers are not independent: the extrinsic finger muscles share compartments and the instructed ``1-DoF'' trials already contain force in neighbouring fingers. Our fidelity analysis shows that synthetic samples do not reproduce individual multi-finger windows. CARD still benefits because the labels of synthetic samples cover the multi-finger region and the tangent-space head interpolates there (Proposition~\ref{prop:lin}).
+
+\emph{Implications for bionic hands.} Calibration needs five single-finger recordings, takes about one and a half minutes on a CPU and yields a model whose inference cost is a $d\times d$ matrix logarithm and a small MLP. Re-centring with a short unlabelled recording at donning time is compatible with the same feature space.
+
+\emph{Limitations.} (i) Hyper-parameters were tuned on Hyser subject~1, which is part of the reported average; a nested protocol is needed. (ii) Only session~1 of Hyser and \vNSubj\ subjects were used. (iii) We did not evaluate on amputees or in closed loop with a robotic hand. (iv) Comparison methods are our re-implementations; the inspiration paper's code was not used. (v) Gait alignment assumes a synchronous start of EMG and force-plate files.
+
+\section{Conclusion}
+We moved additive training of multi-DoF myoelectric decoders from the signal domain to the covariance domain, where superposition is exact in expectation, and built CARD around it with compressive spatial sampling, tangent-space regression and a provably stable Kalman stage. Most of the gain comes from synthesis and the nonlinear tangent-space head, not from smoothing. On Hyser it outperforms 20 re-implemented decoders when trained on single-finger data only (median $R^2$ \vMCard\ against \vMBest); re-centring in the same feature space improves cross-day gesture recognition on GRABMyo; on gait envelopes it does not help. \ph{No simulated or placeholder numbers are reported in any table or figure of this draft}; every value was produced by the released code on the stated public data, and the author list and affiliations remain placeholders.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+\end{document}

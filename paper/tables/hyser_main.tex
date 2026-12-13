@@ -1,0 +1,22 @@
+DTree & tree & \cite{pedregosa2011} & 0.068 & 0.03$\pm$0.14 & 0.152$\pm$0.012 & 1.4 \\
+MLP & neural & \cite{ameri2019} & 0.098 & -2.88$\pm$8.52 & 0.217$\pm$0.198 & 6.1 \\
+LR & linear & \cite{hudgins1993} & 0.099 & -27.96$\pm$82.00 & 0.398$\pm$0.708 & 0.1 \\
+BayesRidge & linear & \cite{pedregosa2011} & 0.228 & -27.81$\pm$81.68 & 0.389$\pm$0.694 & 0.9 \\
+kNN & instance & \cite{pedregosa2011} & 0.285 & 0.25$\pm$0.11 & 0.133$\pm$0.012 & 0.2 \\
+RF & tree & \cite{breiman2001} & 0.290 & 0.28$\pm$0.12 & 0.131$\pm$0.012 & 12.2 \\
+NMF-Syn & synergy & \cite{jiang2009} & 0.306 & 0.28$\pm$0.17 & 0.129$\pm$0.010 & 1.0 \\
+ExtraTrees & tree & \cite{geurts2006} & 0.312 & 0.31$\pm$0.11 & 0.128$\pm$0.011 & 2.2 \\
+SVR-RBF & kernel & \cite{smola2004} & 0.341 & 0.33$\pm$0.11 & 0.126$\pm$0.012 & 12.2 \\
+KRR-RBF & kernel & \cite{hahne2014} & 0.343 & 0.32$\pm$0.12 & 0.127$\pm$0.013 & 1.1 \\
+MLP+AddAug & neural+aug. & \cite{yuan2024additive} & 0.350 & -4.30$\pm$13.36 & 0.209$\pm$0.237 & 16.5 \\
+HistGB & tree & \cite{friedman2001} & 0.364 & 0.32$\pm$0.15 & 0.127$\pm$0.014 & 12.6 \\
+Ridge & linear & \cite{hoerl2000} & 0.371 & -4.94$\pm$15.44 & 0.225$\pm$0.291 & 0.0 \\
+CNN-2D & neural & \cite{geng2016} & 0.373 & 0.36$\pm$0.06 & 0.123$\pm$0.008 & 7.5 \\
+PLS & linear & \cite{wold2001} & 0.380 & 0.36$\pm$0.12 & 0.121$\pm$0.012 & 0.2 \\
+TS-Ridge & Riemannian & \cite{barachant2012} & 0.452 & 0.43$\pm$0.14 & 0.114$\pm$0.010 & 31.8 \\
+DeepForest+AddAug & tree+aug. & \cite{yuan2024additive} & 0.453 & 0.45$\pm$0.12 & 0.113$\pm$0.013 & 238.7 \\
+ElasticNet & linear & \cite{zou2005} & 0.456 & 0.33$\pm$0.34 & 0.120$\pm$0.025 & 6.7 \\
+Lasso & linear & \cite{tibshirani1996} & 0.476 & 0.40$\pm$0.23 & 0.114$\pm$0.017 & 4.8 \\
+CNN-2D+AddAug & neural+aug. & \cite{yuan2024additive} & 0.494 & 0.52$\pm$0.08 & 0.105$\pm$0.010 & 30.2 \\
+\textbf{CARD (no KF)} & proposed & this work & 0.578 & 0.58$\pm$0.09 & 0.098$\pm$0.011 & 87.9 \\
+\textbf{CARD} & proposed & this work & 0.641 & 0.64$\pm$0.09 & 0.090$\pm$0.011 & 87.9 \\

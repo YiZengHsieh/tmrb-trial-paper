@@ -1,0 +1,8 @@
+data/
+__pycache__/
+*.pyc
+figures/*.png
+paper/*.aux
+paper/*.log
+paper/*.bbl
+paper/*.blg
